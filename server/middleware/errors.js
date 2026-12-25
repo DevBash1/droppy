@@ -1,22 +1,8 @@
-// Final error backstop. Registered LAST in server/index.js (after the frontend),
-// so any error thrown or passed to next(err) from a route lands here instead of
-// crashing the process or hanging the request.
-//
-// Backend paths get a JSON body; everything else (the SPA) gets a short text
-// response — the React app renders its own UI errors.
-const BACKEND_PREFIXES = ["/api", "/oauth", "/webhooks"];
-
+// Last stop for anything a route throws. The details go to the log, not the browser.
 export function errorHandler(err, req, res, next) {
-    console.error("[error]", err);
-
-    // If headers are already sent, hand off to Express's default handler.
+    console.error(`[error] ${req.method} ${req.originalUrl.split("?")[0]}`, err);
     if (res.headersSent) return next(err);
-
-    res.status(err.status || 500);
-
-    const isBackend = BACKEND_PREFIXES.some((p) => req.path.startsWith(p));
-    if (isBackend) {
-        return res.json({ error: err.message || "internal_error" });
-    }
-    res.send("Something went wrong.");
+    // express.json sets a status for a body it can't read.
+    const status = err.status >= 400 && err.status < 500 ? err.status : 500;
+    res.status(status).json({ success: false, message: "Something went wrong. Try again." });
 }

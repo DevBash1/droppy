@@ -1,37 +1,25 @@
 import { Router } from "express";
 import crypto from "crypto";
 import { config } from "../config.js";
-import { emitWebhook } from "../sockets.js";
-import { callSalesiveApi } from "../salesive.js";
+import { store } from "../store.js";
 
-// Webhooks are NOTIFY-ONLY — they tell you what changed (topic/resource/resourceId)
-// but never carry the record. We push the notify event to the UI immediately, then
-// (best-effort) re-fetch the current record with the app's scoped token and push
-// that too. Map each resource to its read-by-id endpoint:
-const REFETCH_PATH = {
-    products: (id) => `/api/v1/products/${id}`,
-};
-
-// Mounted at /webhooks (server/routes/index.js), so this router defines POST "/".
-export default function webhookRouter(io) {
+// POST /webhooks: signed store events. req.body is the raw bytes (server/app.js), so the
+// signature is checked over exactly what was sent.
+//
+// An event says WHAT changed (topic, resourceId), never the record. Read the record with
+// callSalesiveApi(event.shopId, ...) if you need it.
+//
+// `onEvent(event)` gets every event. Two are handled here for you:
+//   app/uninstalled  the ONLY sign that a merchant removed the app
+//   shop/redact      Salesive asks you to erase the store's data
+export default function webhookRouter({ onEvent, onErase } = {}) {
     const router = Router();
 
-    // POST /webhooks
-    // req.body is the RAW Buffer (express.raw is mounted before express.json in
-    // server/index.js), so we can verify the signature over the exact bytes.
-    router.post("/", (req, res) => {
+    router.post("/", async (req, res) => {
         const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from("");
-        const signature = req.get("X-Salesive-Hmac-SHA256") || "";
-        const expected = crypto
-            .createHmac("sha256", config.webhookSecret)
-            .update(raw)
-            .digest("base64");
-
-        const valid =
-            signature.length === expected.length &&
-            crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
-        if (!valid) return res.status(401).json({ error: "invalid signature" });
-
+        if (!validSignature(raw, req.get("X-Salesive-Hmac-SHA256"))) {
+            return res.status(401).json({ error: "invalid signature" });
+        }
         let event;
         try {
             event = JSON.parse(raw.toString("utf8"));
@@ -39,41 +27,28 @@ export default function webhookRouter(io) {
             return res.status(400).json({ error: "invalid json" });
         }
 
-        // Acknowledge fast — Salesive retries non-2xx. Do the rest async.
-        res.sendStatus(200);
-
-        const shop = event.shopId;
-        if (!shop) return;
-
-        // 1) Push the raw notify event to the store's connected frontends now.
-        emitWebhook(io, shop, { type: "event", event });
-
-        // 2) Re-fetch the current record with the scoped app token and push it.
-        //    Strictly best-effort: a missing scope, a deleted record, or a refresh
-        //    error simply leaves the UI with the notify event from step 1.
-        (async () => {
-            if (event.action === "deleted" || !event.resourceId) return;
-            const build = REFETCH_PATH[event.resource];
-            if (!build) return;
-            try {
-                const { ok, data } = await callSalesiveApi(
-                    shop,
-                    build(event.resourceId),
-                );
-                if (ok) {
-                    emitWebhook(io, shop, {
-                        type: "record",
-                        topic: event.topic,
-                        resource: event.resource,
-                        resourceId: event.resourceId,
-                        data: data?.data ?? data,
-                    });
-                }
-            } catch {
-                /* best-effort — ignore */
+        // Answer after the work, not before: a serverless function can be frozen the
+        // moment it responds. Keep the work short. On a 500, Salesive sends it again.
+        try {
+            const { shopId, topic } = event;
+            if (shopId && (topic === "app/uninstalled" || topic === "shop/redact")) {
+                await onErase?.(String(shopId));
+                await store.removeInstallation(shopId);
+            } else if (shopId && topic) {
+                await onEvent?.(event);
             }
-        })();
+            res.sendStatus(200);
+        } catch (err) {
+            console.error(`[webhooks] ${event?.topic} failed:`, err.message);
+            res.sendStatus(500);
+        }
     });
 
     return router;
+}
+
+function validSignature(raw, signature) {
+    if (!config.webhookSecret || !signature) return false;
+    const expected = crypto.createHmac("sha256", config.webhookSecret).update(raw).digest("base64");
+    return signature.length === expected.length && crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
 }

@@ -11,5 +11,5 @@ import { build } from "vite";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-// configFile must be a string path — Vite passes it to path.resolve, which rejects a URL.
+// configFile must be a string path: Vite passes it to path.resolve, which rejects a URL.
 await build({ configFile: path.join(__dirname, "vite.config.js") });

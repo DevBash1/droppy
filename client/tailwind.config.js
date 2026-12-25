@@ -1,77 +1,33 @@
 import path from "path";
 import { fileURLToPath } from "url";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const here = path.dirname(fileURLToPath(import.meta.url));
 
-/** @type {import('tailwindcss').Config} */
+// The look of the Salesive dashboard, so the app feels like part of it.
 export default {
-    // Absolute, because Tailwind resolves content globs against the working directory
-    // (the repo root, where npm runs), not against this file. Relative globs would
-    // match nothing and emit a stylesheet with no utilities in it.
-    content: [
-        path.join(__dirname, "index.html"),
-        path.join(__dirname, "src/**/*.{js,jsx}"),
-    ],
+    content: [path.join(here, "index.html"), path.join(here, "src/**/*.{js,jsx}")],
     theme: {
         extend: {
             colors: {
-                // Brand blue — matches the Droppy logo gradient (#00A3FF → #0066FF).
-                brand: {
-                    50: "#EFF8FF",
-                    100: "#D9EFFF",
-                    200: "#B3E3FF",
-                    300: "#7FD0FF",
-                    400: "#3DB4FF",
-                    500: "#00A3FF", // logo top
-                    600: "#0086E8",
-                    700: "#0066FF", // logo bottom (primary)
-                    800: "#0A4FC4",
-                    900: "#0F3B8C",
-                    950: "#0B2A66",
-                },
-                // Orange accent — the Droppy box + "D" in the logo.
-                accent: {
-                    50: "#FFF7ED",
-                    100: "#FFEDD5",
-                    200: "#FED7AA",
-                    300: "#FDBA74",
-                    400: "#FB923C",
-                    500: "#F97316",
-                    600: "#EA580C",
-                    700: "#C2410C",
-                },
+                ink: { DEFAULT: "#0B1220", 2: "#475569", 3: "#64748B" },
+                line: "#E2E8F0",
+                soft: { DEFAULT: "#F8FAFC", 2: "#F1F5F9" },
+                brand: { DEFAULT: "#0D65D9", soft: "#EAF2FD", dark: "#0A52B3" },
             },
             fontFamily: {
-                // Body / UI text — Manrope (warm, confident grotesque; loaded via
-                // Google Fonts in index.html, falls back to the system stack).
-                sans: [
-                    "Manrope",
-                    "ui-sans-serif",
-                    "system-ui",
-                    "-apple-system",
-                    "Segoe UI",
-                    "Roboto",
-                    "Helvetica Neue",
-                    "Arial",
-                    "sans-serif",
-                ],
-                // Headings / display — Sora (geometric, a little more character than
-                // the body face, matches the bold wordmark).
-                display: [
-                    "Sora",
-                    "ui-sans-serif",
-                    "system-ui",
-                    "-apple-system",
-                    "Segoe UI",
-                    "Roboto",
-                    "Helvetica Neue",
-                    "Arial",
-                    "sans-serif",
-                ],
+                sans: ["Inter Variable", "Inter", "ui-sans-serif", "system-ui", "-apple-system", "Segoe UI", "Helvetica Neue", "Arial", "sans-serif"],
             },
-            boxShadow: {
-                soft: "0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -12px rgba(15, 59, 140, 0.18)",
-                lift: "0 4px 10px rgba(15, 23, 42, 0.06), 0 16px 32px -16px rgba(15, 59, 140, 0.28)",
+            keyframes: {
+                "fade-in": { from: { opacity: "0" }, to: { opacity: "1" } },
+                "fade-up": { from: { opacity: "0", transform: "translateY(6px)" }, to: { opacity: "1", transform: "none" } },
+                "slide-in": { from: { opacity: "0", transform: "translateX(16px)" }, to: { opacity: "1", transform: "none" } },
+                "pop-in": { from: { opacity: "0", transform: "scale(.96)" }, to: { opacity: "1", transform: "none" } },
+            },
+            animation: {
+                "fade-in": "fade-in 160ms ease-out both",
+                "fade-up": "fade-up 220ms cubic-bezier(.22,1,.36,1) both",
+                "slide-in": "slide-in 240ms cubic-bezier(.22,1,.36,1) both",
+                "pop-in": "pop-in 180ms cubic-bezier(.22,1,.36,1) both",
             },
         },
     },

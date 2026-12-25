@@ -1,36 +1,27 @@
 import { config } from "./config.js";
 
-// ── Store: installs + pending OAuth states ──────────────────────────────────────
+// Installs and pending OAuth states, behind one async interface with two backends:
 //
-// Two interchangeable backends behind ONE async interface:
+//   in-memory (default)  zero setup, lost on restart. Good for trying the app.
+//   MongoDB              set MONGODB_URI. Survives restarts, shared between processes.
 //
-//   • in-memory (default) — zero setup, but loses everything on restart and can't
-//     be shared across processes. Perfect for trying the sample.
-//   • MongoDB — set MONGODB_URI to persist installs across restarts and share them
-//     between processes. Selected automatically when MONGODB_URI is set.
+// Swapping in Postgres or Redis is another object with these methods.
 //
-// initStore() (called once at startup) picks the backend; if MongoDB is configured
-// but unreachable, it warns and falls back to memory so the app still runs. Swapping
-// in Postgres/Redis/etc. is just another object with these six methods.
-//
-// SECURITY: an installation record holds the store-scoped app token — a secret.
-// This sample stores it as-is for clarity; encrypt it at rest before production.
+// SECURITY: an installation holds the store's app token, which is a secret. It is
+// stored as it is here to keep the sample readable. Encrypt it in production.
 
-const PENDING_TTL_MS = 10 * 60 * 1000; // matches the auth-code TTL
+// How long a started install may take to come back. A new merchant signs up, sets up
+// a store and picks a plan before the callback, so ten minutes is too short.
+const PENDING_TTL_MS = 60 * 60 * 1000;
 
-// ── In-memory backend ───────────────────────────────────────────────────────
 function createMemoryStore() {
-    const installs = new Map(); // shopId -> installation
-    const pending = new Map(); // oauth state -> { shop, codeVerifier, createdAt }
+    const installs = new Map();
+    const pending = new Map();
 
-    // Evict abandoned OAuth states so the Map can't grow without bound — the
-    // unauthenticated GET /oauth/start creates one on every visit. Mirrors the
-    // Mongo TTL index's ~60s cadence; takePending still enforces the exact cutoff.
-    // unref() so this timer never keeps the process alive on its own.
+    // GET /oauth/start is open to anyone, so drop abandoned states.
     const sweep = setInterval(() => {
-        const now = Date.now();
         for (const [k, v] of pending) {
-            if (now - v.createdAt > PENDING_TTL_MS) pending.delete(k);
+            if (Date.now() - v.createdAt > PENDING_TTL_MS) pending.delete(k);
         }
     }, 60_000);
     sweep.unref();
@@ -41,24 +32,22 @@ function createMemoryStore() {
             pending.set(String(state), { ...data, createdAt: Date.now() });
         },
         async takePending(state) {
-            const key = String(state);
-            const v = pending.get(key);
-            pending.delete(key);
-            if (!v) return null;
-            if (Date.now() - v.createdAt > PENDING_TTL_MS) return null;
-            return v;
+            const v = pending.get(String(state));
+            pending.delete(String(state));
+            return v && Date.now() - v.createdAt <= PENDING_TTL_MS ? v : null;
         },
-        async saveInstallation(shop, data) {
-            installs.set(String(shop), { shop: String(shop), ...data });
+        async updateInstallation(shop, fields) {
+            const key = String(shop);
+            installs.set(key, { ...(installs.get(key) || {}), ...fields, shop: key });
         },
         async getInstallation(shop) {
             return installs.get(String(shop)) || null;
         },
+        async listInstallations() {
+            return [...installs.values()];
+        },
         async removeInstallation(shop) {
             installs.delete(String(shop));
-        },
-        async isInstalled(shop) {
-            return installs.has(String(shop));
         },
         async close() {
             clearInterval(sweep);
@@ -66,24 +55,20 @@ function createMemoryStore() {
     };
 }
 
-// ── MongoDB backend ─────────────────────────────────────────────────────────
 async function createMongoStore(uri) {
-    // Imported lazily so the sample still runs (in-memory) even if the `mongodb`
-    // package isn't installed or MONGODB_URI is unset.
+    // Imported here so the app runs in memory without the package.
     const { MongoClient } = await import("mongodb");
-    const client = new MongoClient(uri, { serverSelectionTimeoutMS: 3000 });
+    const client = new MongoClient(uri, { serverSelectionTimeoutMS: 5000 });
     await client.connect();
 
-    // Everything after connect() must close the client on failure, or a
-    // post-connect error (e.g. an index conflict) leaks the connection pool while
-    // initStore falls back to memory.
     try {
-        const db = client.db(); // database name comes from the URI path
+        const db = client.db(); // the database name comes from the URI path
         const installs = db.collection("installations");
-        const pending = db.collection("pending_installs");
-        // Abandoned OAuth states self-destruct ~10 min after creation (Mongo's TTL
-        // sweep runs ~every 60s, so takePending still enforces the exact cutoff).
-        await pending.createIndex({ createdAt: 1 }, { expireAfterSeconds: 600 });
+        const pending = db.collection("pending_oauth_states");
+        await pending.createIndex(
+            { createdAt: 1 },
+            { expireAfterSeconds: PENDING_TTL_MS / 1000 },
+        );
 
         return {
             kind: "mongodb",
@@ -97,33 +82,22 @@ async function createMongoStore(uri) {
             async takePending(state) {
                 const v = await pending.findOneAndDelete({ _id: String(state) });
                 if (!v) return null;
-                if (Date.now() - new Date(v.createdAt).getTime() > PENDING_TTL_MS) {
-                    return null;
-                }
-                return v;
+                const age = Date.now() - new Date(v.createdAt).getTime();
+                return age <= PENDING_TTL_MS ? v : null;
             },
-            async saveInstallation(shop, data) {
+            // Merges, never replaces: a token refresh must not wipe the other fields.
+            async updateInstallation(shop, fields) {
                 const _id = String(shop);
-                // replaceOne (not $set) so the record is fully rewritten every
-                // call — same semantics as the in-memory backend's Map.set.
-                await installs.replaceOne(
-                    { _id },
-                    { shop: _id, ...data },
-                    { upsert: true },
-                );
+                await installs.updateOne({ _id }, { $set: { ...fields, shop: _id } }, { upsert: true });
             },
             async getInstallation(shop) {
                 return installs.findOne({ _id: String(shop) });
             },
+            async listInstallations() {
+                return installs.find({}).toArray();
+            },
             async removeInstallation(shop) {
                 await installs.deleteOne({ _id: String(shop) });
-            },
-            async isInstalled(shop) {
-                const n = await installs.countDocuments(
-                    { _id: String(shop) },
-                    { limit: 1 },
-                );
-                return n > 0;
             },
             async close() {
                 await client.close();
@@ -135,54 +109,35 @@ async function createMongoStore(uri) {
     }
 }
 
-// ── Facade ──────────────────────────────────────────────────────────────────
-// `store` delegates to whichever backend initStore() selects. It defaults to an
-// in-memory backend so imports work before initStore() runs (e.g. in tests).
 let backend = createMemoryStore();
 
-// Pick the backend. On a long-lived host this never throws: a MongoDB misconfiguration
-// degrades to memory so the sample always boots. Returns a human label for the banner.
-//
-// On SERVERLESS (Vercel) it throws instead, on purpose. Instances share no memory, so a
-// memory fallback would write the pending OAuth state on one instance and look for it on
-// another — every install would fail with "invalid state", and installs would vanish
-// between requests. That's a confusing runtime bug; a loud boot failure is kinder.
+// Pick the backend at startup. A long-lived host falls back to memory so the app still
+// runs. Serverless throws instead: instances share no memory, so installs would vanish
+// between requests, and a clear boot error is easier to fix than that.
 export async function initStore() {
     if (config.mongoUri) {
         try {
             backend = await createMongoStore(config.mongoUri);
-            return "mongodb";
+            return backend.kind;
         } catch (err) {
             if (config.isServerless) {
-                throw new Error(
-                    `[store] MongoDB init failed (${err.message}). A serverless deployment ` +
-                        `cannot fall back to the in-memory store — instances share no memory, so ` +
-                        `OAuth installs would break. Fix MONGODB_URI and redeploy.`,
-                );
+                throw new Error(`[store] MongoDB init failed (${err.message}). Fix MONGODB_URI and redeploy.`);
             }
-            console.warn(
-                `\n  [store] MongoDB init failed (${err.message}).` +
-                    `\n  Falling back to in-memory — installs will NOT persist across restarts.\n`,
-            );
+            console.warn(`[store] MongoDB init failed (${err.message}). Using memory: installs will be lost on restart.`);
         }
     } else if (config.isServerless) {
-        throw new Error(
-            `[store] MONGODB_URI is required on a serverless deployment. Instances share no ` +
-                `memory, so the in-memory store cannot hold an OAuth install: the callback would ` +
-                `land on a different instance than the one that created the pending state. Add ` +
-                `MONGODB_URI to the project's environment variables and redeploy.`,
-        );
+        throw new Error("[store] MONGODB_URI is required on a serverless deployment. Add it and redeploy.");
     }
     backend = createMemoryStore();
-    return config.mongoUri ? "in-memory (MongoDB fallback)" : "in-memory";
+    return backend.kind;
 }
 
 export const store = {
     putPending: (...a) => backend.putPending(...a),
     takePending: (...a) => backend.takePending(...a),
-    saveInstallation: (...a) => backend.saveInstallation(...a),
+    updateInstallation: (...a) => backend.updateInstallation(...a),
     getInstallation: (...a) => backend.getInstallation(...a),
+    listInstallations: (...a) => backend.listInstallations(...a),
     removeInstallation: (...a) => backend.removeInstallation(...a),
-    isInstalled: (...a) => backend.isInstalled(...a),
-    close: () => backend.close(),
+    close: (...a) => backend.close(...a),
 };
