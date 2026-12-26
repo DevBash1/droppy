@@ -15,7 +15,10 @@ async function send(path, { method = "GET", body, freshToken = false } = {}) {
     let token;
     try {
         token = await getSessionToken({ forceRefresh: freshToken, timeoutMs: 8000 });
-    } catch {
+    } catch (e) {
+        // The dashboard gives no token for a store that doesn't have the app: show Install.
+        if (e.code === "not_installed") throw new ApiError(401, "This app isn't installed on this store.", e.code);
+        if (e.code === "forbidden") throw new ApiError(403, "Your role can't use this app. Ask the store owner.", e.code);
         throw new ApiError(0, "Salesive didn't answer. Close the app and open it again.", "no_bridge");
     }
     let res;
