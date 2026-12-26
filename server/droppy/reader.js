@@ -76,7 +76,10 @@ async function getPage(url) {
             if (shop.short) next = cleanUrl(next) || next;
             continue;
         }
-        if (!res.ok || !res.body) return null;
+        if (!res.ok || !res.body) {
+            console.warn(`[droppy] ${shop.name} answered ${res.status}`);
+            return null;
+        }
         const chunks = [];
         let size = 0;
         for await (const chunk of res.body) {
@@ -174,5 +177,9 @@ export async function readProduct(url) {
     }
     if (!page) return { url, shop: shop.name, product: null };
     const product = page.shop.name === "Amazon" ? parseAmazon(page.html, page.shop.currency) : parseAliExpress(page.html);
+    if (!product) {
+        const title = page.html.match(/<title[^>]*>([^<]{0,80})/i)?.[1]?.trim();
+        console.warn(`[droppy] ${page.shop.name} sent a page without a product: ${page.html.length} characters, title "${title || ""}"`);
+    }
     return { url: cleanUrl(page.url) || url, shop: page.shop.name, product };
 }

@@ -7,7 +7,7 @@ import icon from "./assets/icon.png";
 const APP = {
     name: "Droppy",
     icon,
-    pitch: "Paste a product link from Amazon or AliExpress, set your profit, and sell it in your store.",
+    pitch: "Add products from other shops, set your profit, and sell them in your store.",
     approval: "Droppy needs permission to add products and categories to your store.",
 };
 

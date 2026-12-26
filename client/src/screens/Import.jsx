@@ -86,7 +86,7 @@ export default function Import() {
     return (
         <main className="mx-auto max-w-2xl px-4 pb-12 pt-10 sm:px-6 sm:pt-16">
             <h1 className="text-xl font-semibold tracking-tight">Import a product</h1>
-            <p className="mt-1 text-ink-2">Paste its link from Amazon or AliExpress. For other shops, you fill in the details.</p>
+            <p className="mt-1 text-ink-2">Paste its link from any shop. We fill in what the shop lets us read, you add the rest.</p>
             <form onSubmit={read} className="mt-5 flex flex-col gap-2 sm:flex-row" noValidate>
                 <label className="relative min-w-0 flex-1">
                     <Link2 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-3" aria-hidden="true" />
