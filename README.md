@@ -13,6 +13,7 @@ Install, session tokens, webhooks and token refresh come from [salesive-app-star
 | Any other | Nothing, the page isn't opened | Everything |
 
 - One ordinary request per link, no proxy and no hidden browser. When a shop refuses, the merchant fills the product in.
+- Amazon and AliExpress refuse requests from hosting companies such as Vercel (seen 2026-12-26), so online the merchant usually fills the product in. The way out is their official APIs, not a disguise.
 - Only addresses in `server/droppy/reader.js` are ever opened, on every redirect too.
 
 ## Prices
